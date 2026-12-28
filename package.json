@@ -1,0 +1,13 @@
+{
+  "name": "chromebridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One shared Chrome DevTools connection for every agent, account and project on this Mac",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "mac/build.sh",
+    "link-skill": "node server/skill-links.mjs",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chrome Bridge</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f3;--panel:#fff;--ink:#1b1f1d;--soft:#5b645f;--line:#dcdfdb;--hover:#eef1ee;--accent:#17614a;--on-accent:#fff;--good:#1f7a4d;--warn:#8a5a00;--bad:#b3261e;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#171a19;--panel:#1f2322;--ink:#e8ebe9;--soft:#a0aaa5;--line:#333937;--hover:#282d2b;--accent:#7fd1b0;--on-accent:#10231b;--good:#6fcf97;--warn:#e3b35a;--bad:#ff8a80}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;display:grid;grid-template-rows:auto auto 1fr}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 12px;cursor:pointer}button:hover{background:var(--hover)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;align-items:center;gap:14px;padding:16px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+#dot{width:14px;height:14px;border-radius:50%;background:var(--soft);flex:none}
+[data-state=connected] #dot{background:var(--good)}[data-state=awaiting-approval] #dot,[data-state=waiting-chrome] #dot{background:var(--warn)}[data-state=disconnected] #dot{background:var(--bad)}
+h1{font-size:17px;margin:0;line-height:1.3}#reason{color:var(--soft);margin:0}.grow{flex:1;min-width:0}
+#stats{display:flex;flex-wrap:wrap;gap:6px 26px;padding:10px 20px;border-bottom:1px solid var(--line);color:var(--soft)}#stats b{color:var(--ink);font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:250px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow:auto;padding:12px 10px}h2{font-size:13px;margin:0 8px 8px}
+.agent{display:block;width:100%;text-align:left;background:none;border:1px solid transparent;padding:7px 8px;margin-bottom:2px}.agent[aria-pressed=true]{background:var(--panel);border-color:var(--accent)}
+.agent strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agent span{color:var(--soft);font-size:12px}.agent.idle strong{color:var(--soft);font-weight:500}
+.none{color:var(--soft);padding:0 8px}
+section{display:grid;grid-template-rows:auto 1fr;min-width:0;min-height:0;background:var(--panel)}
+.bar{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}.bar input[type=search]{flex:1;min-width:80px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+#log{overflow:auto;font-size:12px}
+.row{display:grid;grid-template-columns:66px 130px 190px 1fr 62px;gap:10px;padding:4px 14px;border-bottom:1px solid var(--line);cursor:default}.row:hover{background:var(--hover)}
+.row>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row time,.row .ms{color:var(--soft);font-variant-numeric:tabular-nums}.row .ms{text-align:right}.row .m,.row .d{font-family:var(--mono);font-size:11.5px}.row .d{color:var(--soft)}
+.row.open>*{white-space:pre-wrap;overflow-wrap:anywhere}.row.bad .d,.row.bad .ms{color:var(--bad)}.row.bridge .d{color:var(--ink);font-family:inherit;grid-column:3/5}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:20px;width:min(480px,92vw)}dialog::backdrop{background:#0006}dialog h2{margin:0 0 12px;font-size:15px}
+.set{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:9px 0;border-top:1px solid var(--line)}.set input[type=number]{width:72px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+.end{display:flex;justify-content:flex-end;margin-top:14px}#err{color:var(--bad)}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{border-right:0;border-bottom:1px solid var(--line);max-height:150px}.row{grid-template-columns:60px 90px 1fr 54px}.row .d{grid-column:2/5}.row.bridge .d{grid-column:2/5}}
+</style></head>
+<body data-state="disconnected">
+<header><div id="dot"></div><div class="grow" role="status"><h1 id="state">Starting…</h1><p id="reason"></p></div><button id="settings">Settings</button><button id="toggle" class="primary">Connect</button></header>
+<div id="stats"></div>
+<main><aside><h2>Agents</h2><div id="agents"></div></aside>
+<section><div class="bar"><input id="filter" type="search" placeholder="Filter the log" aria-label="Filter the log"><label><input id="errs" type="checkbox"> Errors only</label><button id="pause">Pause</button><button id="clear">Clear</button></div><div id="log" tabindex="0" aria-label="Log"></div></section></main>
+<dialog id="dlg"><h2>Settings</h2><div id="sets"></div><p id="err" role="alert"></p><div class="end"><button id="done">Done</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+let st=null,rows=[],only=null,paused=false,clearedAt=0;
+const TITLES={connected:'Connected to Chrome','awaiting-approval':'Waiting for you to click Allow in Chrome','waiting-chrome':'Waiting for Chrome',disconnected:'Disconnected'};
+const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.floor(s/86400)+'d'};
+const post=async(p,b={})=>{const r=await fetch(p,{method:'POST',headers:{'x-cb-ui':'1'},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
+function stat(p,n,label){const s=el('span');s.append(el('b','',String(n)),' '+label);p.append(s)}
+function draw(){if(!st)return;const c=st.chrome;document.body.dataset.state=c.state;$('state').textContent=TITLES[c.state];
+ $('reason').textContent=c.state==='connected'?c.version+', for '+ago(c.since):c.state==='awaiting-approval'?'The prompt is in the Chrome window':c.reason;
+ $('toggle').textContent=c.state==='disconnected'?'Connect':c.state==='connected'?'Disconnect':'Stop trying';$('toggle').className=c.state==='disconnected'?'primary':'';
+ const p=$('stats');p.textContent='';stat(p,st.connectedAgents,st.connectedAgents===1?'agent connected':'agents connected');stat(p,st.lastMinute,'requests in the last minute');stat(p,st.requests,'since start');stat(p,st.errors,'errors');if(st.inFlight)stat(p,st.inFlight,'in progress');
+ const a=$('agents'),focus=document.activeElement?.dataset?.key;a.textContent='';if(!st.clients.length)a.append(el('p','none','No agent has used the bridge since it started.'));
+ for(const k of st.clients){const b=el('button','agent'+(k.active?'':' idle'));b.dataset.key=k.key;b.setAttribute('aria-pressed',only===k.key);b.append(el('strong','',k.name));
+  b.append(el('span','',[k.account&&k.account+' account',k.active?'active '+ago(k.last)+' ago':'idle '+ago(k.last),k.requests+(k.requests===1?' request':' requests'),k.errors&&k.errors+' failed'].filter(Boolean).join(' · ')));
+  b.title=k.session?'Session '+k.session:'';b.onclick=()=>{only=only===k.key?null:k.key;draw();all()};a.append(b);if(focus===k.key)b.focus()}}
+function match(e){if(e.id<=clearedAt)return false;if(only&&e.clientKey!==only)return false;if($('errs').checked&&e.ok)return false;const q=$('filter').value.toLowerCase();return !q||[e.client,e.account,e.method,e.target,e.detail,e.error].join(' ').toLowerCase().includes(q)}
+function row(e){const r=el('div','row '+e.kind+(e.ok?'':' bad'));r.append(el('time','',new Date(e.at).toLocaleTimeString([],{hour12:false})),el('span','',e.client||''));
+ if(e.kind==='request')r.append(el('span','m',e.method));const host=(e.target||'').replace(/^https?:\/\//,'').split(/[?#]/)[0];
+ r.append(el('span','d',e.error?e.error+(e.detail?'  '+e.detail:''):[e.kind==='request'?host:'',e.detail].filter(Boolean).join('  ')));if(e.kind==='request')r.append(el('span','ms',e.ms<1000?e.ms+' ms':(e.ms/1000).toFixed(1)+' s'));
+ r.onclick=()=>{if(!String(getSelection()))r.classList.toggle('open')};return r}
+function all(){const l=$('log');l.replaceChildren(...rows.filter(match).slice(-800).map(row));l.scrollTop=l.scrollHeight;if(!l.children.length)l.append(el('p','none','Nothing to show.'))}
+function add(e){rows.push(e);if(rows.length>2000)rows.shift();if(paused||!match(e))return;const l=$('log'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(l.firstChild?.className==='none')l.textContent='';l.append(row(e));if(l.children.length>800)l.firstChild.remove();if(end)l.scrollTop=l.scrollHeight}
+function sets(){const w=$('sets');w.textContent='';$('err').textContent='';for(const[k,s]of Object.entries(st.settings)){const l=el('label','set');l.append(el('span','',s.help));const i=el('input');if(s.type==='boolean'){i.type='checkbox';i.checked=st.config[k]}else{i.type='number';i.min=s.min;i.max=s.max;i.value=st.config[k]}
+ i.onchange=async()=>{try{st.config=await post('/api/config',{[k]:s.type==='boolean'?i.checked:Number(i.value)});$('err').textContent=''}catch(e){$('err').textContent=e.message}};l.append(i);w.append(l)}}
+$('toggle').onclick=async()=>{try{st=await post(st?.chrome.state==='disconnected'?'/api/connect':'/api/disconnect');draw()}catch(e){$('reason').textContent=e.message}};
+$('settings').onclick=()=>{if(st){sets();$('dlg').showModal()}};$('done').onclick=()=>$('dlg').close();
+$('filter').oninput=all;$('errs').onchange=all;$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';if(!paused)all()};$('clear').onclick=()=>{clearedAt=rows.at(-1)?.id||0;all()};
+const es=new EventSource('/api/stream');es.addEventListener('status',e=>{st=JSON.parse(e.data);draw()});es.addEventListener('history',e=>{const h=JSON.parse(e.data);if(rows.length&&h.at(-1)?.id<rows.at(-1).id)clearedAt=0;rows=h;all()});es.addEventListener('log',e=>add(JSON.parse(e.data)));
+es.onerror=()=>{document.body.dataset.state='disconnected';$('state').textContent='The bridge server is not running';$('reason').textContent='Quit and reopen Chrome Bridge if this stays.'};setInterval(draw,5000);
+</script></body></html>
