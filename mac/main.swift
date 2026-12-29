@@ -7,6 +7,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     var window: NSWindow!, web: WKWebView!, item: NSStatusItem!
     var server: Process?, pipe: Pipe?, timer: Timer?
     var state = "", loaded = false, quitting = false, restarts = 0
+    var asked = false, misses = 0, lastReport = ""
     let info = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     let toggle = NSMenuItem(title: "Connect", action: #selector(toggleConnection), keyEquivalent: "")
 
@@ -78,7 +79,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             DispatchQueue.main.async {
                 guard let j, j["app"] as? String == "chromebridge", let c = j["chrome"] as? [String: Any] else { self.paint("", 0, "Not running"); return done(false) }
                 if !self.loaded { self.loaded = true; self.web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(self.port)/")!)) }
-                self.paint(c["state"] as? String ?? "", j["connectedAgents"] as? Int ?? 0, nil); done(true)
+                self.paint(c["state"] as? String ?? "", j["connectedAgents"] as? Int ?? 0, nil)
+                self.allowIfAsked(waiting: c["state"] as? String == "awaiting-approval", on: (j["config"] as? [String: Any])?["autoAllow"] as? Bool == true)
+                done(true)
             }
         }.resume()
     }
@@ -92,10 +95,24 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         info.title = title + (agents > 0 ? ", \(agents) agent\(agents == 1 ? "" : "s") connected" : "")
         toggle.title = s == "disconnected" ? "Connect" : s == "connected" ? "Disconnect" : "Stop Trying"; toggle.isHidden = s.isEmpty
     }
-    @objc func toggleConnection() {
-        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/" + (state == "disconnected" ? "connect" : "disconnect"))!)
-        r.httpMethod = "POST"; r.httpBody = Data("{}".utf8); r.setValue("1", forHTTPHeaderField: "x-cb-ui"); r.setValue("http://127.0.0.1:\(port)", forHTTPHeaderField: "Origin")
+    @objc func toggleConnection() { post(state == "disconnected" ? "connect" : "disconnect", "{}") }
+    func post(_ path: String, _ body: String) {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/" + path)!)
+        r.httpMethod = "POST"; r.httpBody = Data(body.utf8); r.setValue("1", forHTTPHeaderField: "x-cb-ui"); r.setValue("http://127.0.0.1:\(port)", forHTTPHeaderField: "Origin")
         URLSession.shared.dataTask(with: r) { _, _, _ in DispatchQueue.main.async { self.poll { _ in } } }.resume()
+    }
+
+    // The "Click Allow for me" setting: while the bridge waits on Chrome's prompt, press its Allow button.
+    // Called on every poll (2 s), so several prompts are taken one at a time.
+    func allowIfAsked(waiting: Bool, on: Bool) {
+        guard waiting && on else { misses = 0; lastReport = ""; return }
+        let result = ChromePrompt.press()
+        if result == .noAccess && !asked { asked = true; ChromePrompt.askForAccess() }   // the system's own box, once per launch
+        if result == .notFound { misses += 1; if misses < 4 { return } } else { misses = 0 }   // the prompt takes a moment to show
+        // Every press is reported; the same trouble is reported once.
+        if result != .pressed && result.rawValue == lastReport { return }
+        lastReport = result == .pressed ? "" : result.rawValue
+        post("allow", "{\"result\":\"\(result.rawValue)\"}")
     }
     func message(_ s: String) {
         let t = s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")

@@ -95,6 +95,15 @@ test('the log hides typed text and tokens, and the file has no request contents'
 test('settings are checked and kept', async () => {
   assert.equal((await call('/api/config', { activeMinutes: 0 })).status, 400);
   assert.equal((await call('/api/config', { nope: 1 })).status, 400);
+  // Clicking Allow for the user: only the app window may turn it on, or report on it.
+  assert.equal((await call('/api/config', { autoAllow: true })).status, 403);
+  assert.equal((await cli(['config', 'autoAllow', 'true'])).code !== 0, true);
+  assert.equal((await call('/api/allow', { result: 'pressed' })).status, 400);
+  const ui = { 'x-cb-ui': '1', origin: BASE };
+  assert.equal((await call('/api/config', { autoAllow: true }, ui)).autoAllow, true);
+  assert.equal((await call('/api/allow', { result: 'no-access' }, ui)).allow, 'no-access');
+  assert.equal((await call('/api/allow', { result: 'nonsense' }, ui)).status, 400);
+  assert.equal((await call('/api/config', { autoAllow: false }, ui)).autoAllow, false);
   assert.match((await cli(['config', 'activeMinutes', '7'])).out, /= 7/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, 'home/config.json'))).activeMinutes, 7);
 });

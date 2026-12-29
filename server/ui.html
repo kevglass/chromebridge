@@ -44,7 +44,7 @@ const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?s+
 const post=async(p,b={})=>{const r=await fetch(p,{method:'POST',headers:{'x-cb-ui':'1'},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
 function stat(p,n,label){const s=el('span');s.append(el('b','',String(n)),' '+label);p.append(s)}
 function draw(){if(!st)return;const c=st.chrome;document.body.dataset.state=c.state;$('state').textContent=TITLES[c.state];
- $('reason').textContent=c.state==='connected'?c.version+', for '+ago(c.since):c.state==='awaiting-approval'?'The prompt is in the Chrome window':c.reason;
+ $('reason').textContent=c.state==='connected'?c.version+', for '+ago(c.since):c.state==='awaiting-approval'?(!st.config.autoAllow?'The prompt is in the Chrome window':st.allow==='no-access'?'To have it clicked for you, turn on Chrome Bridge in System Settings > Privacy & Security > Accessibility. Or click Allow in Chrome yourself.':st.allow==='not-found'?'Can\'t find the prompt to click it. Click Allow in Chrome yourself.':'Clicking Allow for you…'):c.reason;
  $('toggle').textContent=c.state==='disconnected'?'Connect':c.state==='connected'?'Disconnect':'Stop trying';$('toggle').className=c.state==='disconnected'?'primary':'';
  const p=$('stats');p.textContent='';stat(p,st.connectedAgents,st.connectedAgents===1?'agent connected':'agents connected');stat(p,st.lastMinute,'requests in the last minute');stat(p,st.requests,'since start');stat(p,st.errors,'errors');if(st.inFlight)stat(p,st.inFlight,'in progress');
  const a=$('agents'),focus=document.activeElement?.dataset?.key;a.textContent='';if(!st.clients.length)a.append(el('p','none','No agent has used the bridge since it started.'));

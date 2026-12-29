@@ -20,6 +20,8 @@ fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
 const SETTINGS = {
   connectOnStart: { type: 'boolean', default: true, help: 'Connect to Chrome when the app starts' },
   autoReconnect: { type: 'boolean', default: true, help: 'Reconnect when Chrome drops the connection or restarts' },
+  // Only the app window may change this one: an agent must not be able to approve its own way into Chrome.
+  autoAllow: { type: 'boolean', default: false, uiOnly: true, help: 'Click Allow in Chrome for the bridge (needs Accessibility access for Chrome Bridge)' },
   logDetail: { type: 'boolean', default: true, help: 'Show what each request does in the log (typed text and tokens stay hidden)' },
   activeMinutes: { type: 'number', default: 5, min: 1, max: 120, help: 'Minutes after its last request that an agent counts as connected' },
   timeoutSeconds: { type: 'number', default: 60, min: 5, max: 600, help: 'How long to wait for Chrome to answer one request' },
@@ -38,10 +40,11 @@ function saveConfig() {
   fs.writeFileSync(tmp, JSON.stringify({ ...config, projects }, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, CONFIG_FILE);
 }
-function changeConfig(changes) {
+function changeConfig(changes, isUI) {
   const next = { ...config };
   for (const [k, v] of Object.entries(changes)) {
     const s = SETTINGS[k];
+    if (s?.uiOnly && !isUI) throw new BridgeError('UI_ONLY', `${k} can only be changed by the user, in the app's Settings`);
     if (!s) throw new BridgeError('BAD_REQUEST', `Unknown setting "${k}". Settings: ${Object.keys(SETTINGS).join(', ')}`);
     if (typeof v !== s.type || (s.type === 'number' && !(v >= s.min && v <= s.max))) throw new BridgeError('BAD_REQUEST', `${k} must be a ${s.type}${s.type === 'number' ? ` from ${s.min} to ${s.max}` : ''}`);
     next[k] = v;
@@ -90,6 +93,9 @@ const chrome = new Chrome({ portFile: PORT_FILE, autoReconnect: () => config.aut
 const tabs = new Tabs(chrome);
 const startedAt = Date.now();
 let requests = 0, errors = 0, inFlight = 0;
+// What the Mac app last reported about clicking Chrome's Allow prompt for us: '' | pressed | no-access | not-found
+let allow = '';
+const ALLOW_NOTES = { pressed: 'Clicked Allow in Chrome', 'no-access': 'Can\'t click Allow: Chrome Bridge needs Accessibility access (System Settings > Privacy & Security > Accessibility)', 'not-found': 'Can\'t find Chrome\'s Allow prompt to click it' };
 
 function status() {
   for (const [k, c] of clients) if (Date.now() - c.last > 12 * 3600e3) clients.delete(k);
@@ -97,7 +103,7 @@ function status() {
   return {
     app: 'chromebridge', version: VERSION, port: PORT, pid: process.pid, startedAt,
     chrome: { state: chrome.state, reason: chrome.reason, since: chrome.since, version: chrome.version, stoppedBy: chrome.stoppedBy },
-    connectedAgents: act.size, requests, errors, inFlight,
+    allow, connectedAgents: act.size, requests, errors, inFlight,
     lastMinute: log.filter(e => e.kind === 'request' && Date.now() - e.at < 60000).length,
     clients: [...clients.values()].sort((a, b) => b.last - a.last).map(c => ({ ...c, active: act.has(c) })),
     config, settings: SETTINGS,
@@ -105,7 +111,7 @@ function status() {
 }
 let statusTimer;
 function pushStatusSoon() { statusTimer ||= setTimeout(() => { statusTimer = null; if (streams.size) push('status', status()); }, 150); }
-chrome.on('state', (s, reason) => note(`${s}${reason ? ': ' + reason : ''}`));
+chrome.on('state', (s, reason) => { if (s !== 'awaiting-approval') allow = ''; note(`${s}${reason ? ': ' + reason : ''}`); });
 setInterval(() => { if (streams.size) push('status', status()); }, 10000).unref();
 
 // ---- requests
@@ -182,7 +188,13 @@ const api = {
     note('Connect requested', who); chrome.connect(); return status();
   },
   'POST /api/disconnect': (_, __, who, isUI) => { chrome.disconnect(isUI ? 'the app window' : who); return status(); },
-  'POST /api/config': (body, _, who) => { changeConfig(body); note('Settings changed: ' + Object.entries(body).map(([k, v]) => `${k} = ${v}`).join(', '), who); return config; },
+  'POST /api/config': (body, _, who, isUI) => { changeConfig(body, isUI); note('Settings changed: ' + Object.entries(body).map(([k, v]) => `${k} = ${v}`).join(', '), who); return config; },
+  // The Mac app reports each try at clicking Allow. Repeats of the same trouble are logged once.
+  'POST /api/allow': (body, _, __, isUI) => {
+    if (!isUI || !ALLOW_NOTES[body.result]) throw new BridgeError('BAD_REQUEST', 'Not accepted');
+    if (body.result !== allow || body.result === 'pressed') note(ALLOW_NOTES[body.result], 'the app');
+    allow = body.result; return { allow };
+  },
   // Registers a project that uses the x-token scripts; the token is what those scripts keep in bridge.json.
   'POST /api/project': (body, _, who) => {
     if (typeof body.name !== 'string' || !body.name) throw new BridgeError('BAD_REQUEST', 'Needs "name"');
@@ -193,7 +205,7 @@ const api = {
     return { port: PORT, token };
   },
 };
-const CODES = { BAD_REQUEST: 400, NO_TAB: 404, PAUSED: 409, NOT_CONNECTED: 503, TIMEOUT: 504 };
+const CODES = { BAD_REQUEST: 400, UI_ONLY: 403, NO_TAB: 404, PAUSED: 409, NOT_CONNECTED: 503, TIMEOUT: 504 };
 
 const server = http.createServer(async (req, res) => {
   if (fromOutside(req)) { req.resume(); return json(res, 403, { error: 'Requests from web pages are not accepted' }); }

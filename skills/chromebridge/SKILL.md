@@ -49,7 +49,8 @@ you've used a URL part, it stays on that same tab even after the page navigates.
 
 ## When it can't connect (exit code 2)
 
-- **Waiting for Allow, then timed out**: ask the user to click Allow in Chrome, then run the command again.
+- **Waiting for Allow, then timed out**: ask the user to click Allow in Chrome, then run the command again. (The app can click it
+  for them: the user turns that on in the app's Settings. You cannot turn it on.)
 - **waiting-chrome**: Chrome is closed, or remote debugging is off. The user turns it on at `chrome://inspect/#remote-debugging`.
 - **disconnected in the app window on purpose**: the user did that. Ask first; if they agree, `$CB connect --force`.
 - **refused a moment ago**: the user dismissed the prompt. Ask, then `$CB connect` raises it again.

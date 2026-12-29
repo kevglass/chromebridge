@@ -15,11 +15,22 @@ open "Chrome Bridge.app"
 ```
 
 Needs Node 22 or newer and Xcode's command line tools. Chrome needs remote debugging on (`chrome://inspect/#remote-debugging`), and
-asks you to Allow each new connection. Rebuild if you move this folder, because the app remembers where it is.
+asks you to Allow each new connection (the app can click that for you: see below). Rebuild if you move this folder, because the app remembers where it is.
 Changes to `server/` need the app quit and reopened, but not rebuilt.
 
 Closing the window leaves the bridge running. Quitting the app stops it. The command line starts the app if it isn't running.
 To have it always there, add it in System Settings > General > Login Items.
+
+## Clicking Allow for you
+
+Settings > "Click Allow in Chrome for the bridge" (off to start). While the bridge is waiting on Chrome's prompt, the app presses
+its Allow button. macOS asks once for Accessibility access for Chrome Bridge (System Settings > Privacy & Security > Accessibility).
+
+- Only the app window can change this setting; the command line and agents are refused.
+- It presses any "Allow remote debugging?" prompt that is up while the bridge is waiting, so another program asking at that same
+  moment would be let in too.
+- English Chrome only: it finds the prompt by its button names.
+- `mac/build.sh` signs with your Developer ID if you have one, so the access survives a rebuild. Signed ad hoc, give it again each build.
 
 ## What "connected" means for agents
 
@@ -46,6 +57,6 @@ Also `GET /api/status`, `/api/log`, `/api/tabs`, `/api/stream`, and `POST /api/c
 ## Files
 
 `server/chrome.mjs` connection · `server/tabs.mjs` tab sessions · `server/server.mjs` HTTP, settings, log · `server/ui.html` window ·
-`server/cli.mjs` command line · `mac/` the app · `~/.chromebridge/` settings and logs
+`server/cli.mjs` command line · `mac/` the app (`mac/allow.swift` presses Allow) · `~/.chromebridge/` settings and logs
 
 Tests: `npm test`. They use their own headless Chrome and port, not yours.
